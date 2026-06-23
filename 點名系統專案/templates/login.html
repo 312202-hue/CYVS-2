@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>雲端點名系統 - 入口登入</title>
+    <style>
+        body { font-family: sans-serif; background: #e9ecef; margin: 0; padding: 20px; display: flex; justify-content: center; align-items: center; height: 100vh; box-sizing: border-box; }
+        .login-container { background: white; padding: 35px; border-radius: 16px; box-shadow: 0 8px 24px rgba(0,0,0,0.1); width: 100%; max-width: 400px; text-align: center; }
+        h2 { color: #333; margin-bottom: 25px; }
+        .btn { display: block; width: 100%; padding: 14px; margin: 12px 0; border-radius: 8px; border: none; font-size: 16px; font-weight: bold; cursor: pointer; text-decoration: none; box-sizing: border-box; transition: 0.2s; }
+        .btn-student { background: #007bff; color: white; }
+        .btn-student:hover { background: #0056b3; }
+        .btn-admin { background: #6c757d; color: white; }
+        .btn-admin:hover { background: #5a6268; }
+        .admin-form { display: none; margin-top: 20px; border-top: 1px solid #eee; padding-top: 20px; }
+        input[type="password"] { width: 100%; padding: 12px; margin-bottom: 10px; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box; font-size: 16px; }
+        .btn-submit { background: #28a745; color: white; }
+        .btn-submit:hover { background: #218838; }
+        #error-msg { color: #dc3545; font-size: 14px; margin-top: 5px; font-weight: bold; }
+    </style>
+</head>
+<body>
+<div class="login-container">
+    <h2>雲端智慧點名系統</h2>
+    <a href="https://attendance-system-eea62.web.app" class="btn btn-student">🙋 學生簽到入口</a>
+    <button onclick="toggleAdminForm()" class="btn btn-admin">⚙️ 老師管理入口</button>
+    <div id="adminForm" class="admin-form">
+        <input type="password" id="adminPassword" placeholder="請輸入管理員密碼">
+        <button onclick="submitAdminLogin()" class="btn btn-submit">驗證並進入後台</button>
+        <div id="error-msg"></div>
+    </div>
+</div>
+<script>
+    function toggleAdminForm() {
+        const form = document.getElementById('adminForm');
+        form.style.display = form.style.display === 'block' ? 'none' : 'block';
+        document.getElementById('adminPassword').focus();
+    }
+    async function submitAdminLogin() {
+        const password = document.getElementById('adminPassword').value;
+        const errorMsg = document.getElementById('error-msg');
+        errorMsg.innerText = '';
+        try {
+            const res = await fetch('/api/admin/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ password: password })
+            });
+            if (res.status === 200) {
+                window.location.href = '/admin';
+            } else {
+                errorMsg.innerText = '密碼錯誤，拒絕存取！';
+            }
+        } catch (err) {
+            errorMsg.innerText = '系統連線異常';
+        }
+    }
+</script>
+</body>
+</html>

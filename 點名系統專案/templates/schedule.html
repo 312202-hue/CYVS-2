@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>教師管理後台 - 作息時間設定</title>
+    <style>
+        body { font-family: sans-serif; background: #f8f9fa; margin: 0; padding: 20px; }
+        .container { max-width: 1000px; margin: 0 auto; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        .nav { display: flex; gap: 10px; margin-bottom: 20px; border-bottom: 2px solid #dee2e6; padding-bottom: 10px; }
+        .nav a { text-decoration: none; color: #495057; padding: 8px 16px; border-radius: 4px; font-weight: bold; }
+        .nav a.active { background: #007bff; color: white; }
+        .form-group { margin-bottom: 15px; display: flex; gap: 10px; align-items: center; background: #f1f3f5; padding: 10px; border-radius: 4px; }
+        input { padding: 6px; border-radius: 4px; border: 1px solid #ccc; }
+        button { background: #007bff; color: white; border: none; padding: 10px 20px; border-radius: 4px; font-weight: bold; cursor: pointer; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="nav">
+            <a href="/admin">📊 今日即時監控</a>
+            <a href="/api/redirect/history">📜 歷史紀錄查詢</a>
+            <a href="/api/redirect/schedule" class="active">⚙️ 作息與課表設定</a>
+            <a href="/admin/logout" style="margin-left: auto; color: #dc3545;">🚪 登出系統</a>
+        </div>
+
+        <h2>⚙️ 各節次上課時間與遲到判定設定</h2>
+        <p style="color:#666;">修改後會自動儲存至 Firebase 雲端，並作為新簽到狀態的判斷依據。</p>
+        
+        <div id="scheduleForm">正在讀取雲端作息配置...</div>
+        <button onclick="saveSchedule()" style="margin-top:20px; background:#28a745;">💾 儲存並套用新時間</button>
+    </div>
+
+    <script>
+        async function loadSchedule() {
+            const container = document.getElementById('scheduleForm');
+            try {
+                const res = await fetch('/api/admin/schedule');
+                const data = await res.json();
+                let html = '';
+                data.periods.forEach((p, index) => {
+                    html += `
+                        <div class="form-group" data-index="${index}">
+                            <strong style="width:70px;">${p.name}：</strong>
+                            <label>上課</label><input type="text" class="p-start" value="${p.start}" placeholder="08:00:00">
+                            <label>遲到</label><input type="text" class="p-late" value="${p.late}" placeholder="08:10:00">
+                            <label>下課</label><input type="text" class="p-end" value="${p.end}" placeholder="08:50:00">
+                        </div>
+                    `;
+                });
+                container.innerHTML = html;
+            } catch(e) {
+                container.innerHTML = '讀取失敗';
+            }
+        }
+
+        async function saveSchedule() {
+            const periods = [];
+            const names = ["第一節", "第二節", "第三節", "第四節", "第五節", "第六節", "第七節", "第八節", "第九節"];
+            
+            document.querySelectorAll('.form-group').forEach((group, index) => {
+                periods.push({
+                    name: names[index],
+                    start: group.querySelector('.p-start').value.trim(),
+                    late: group.querySelector('.p-late').value.trim(),
+                    end: group.querySelector('.p-end').value.trim()
+                });
+            });
+
+            try {
+                const res = await fetch('/api/admin/schedule', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ periods: periods })
+                });
+                if(res.ok) alert('設定成功並已同步到雲端！');
+            } catch(e) {
+                alert('儲存失敗');
+            }
+        }
+
+        window.onload = loadSchedule;
+    </script>
+</body>
+</html>

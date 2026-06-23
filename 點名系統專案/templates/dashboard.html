@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>教師管理後台 - 即時監控</title>
+    <style>
+        body { font-family: sans-serif; background: #f8f9fa; margin: 0; padding: 20px; }
+        .container { max-width: 1000px; margin: 0 auto; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        .nav { display: flex; gap: 10px; margin-bottom: 20px; border-bottom: 2px solid #dee2e6; padding-bottom: 10px; }
+        .nav a { text-decoration: none; color: #495057; padding: 8px 16px; border-radius: 4px; font-weight: bold; }
+        .nav a.active { background: #007bff; color: white; }
+        .header-box { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; background: #e9ecef; padding: 15px; border-radius: 6px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        th, td { border: 1px solid #dee2e6; padding: 12px; text-align: left; }
+        th { background: #f1f3f5; }
+        .status-normal { color: green; font-weight: bold; }
+        .status-late { color: orange; font-weight: bold; }
+        .alert-row { background-color: #fff3cd; }
+        .btn-danger { background: #dc3545; color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; }
+        .qrcode-box { text-align: center; margin: 20px 0; padding: 20px; background: #f1f3f5; border-radius: 8px; }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+</head>
+<body>
+    <div class="container">
+        <div class="nav">
+            <a href="/admin" class="active">📊 今日即時監控</a>
+            <a href="/api/redirect/history">📜 歷史紀錄查詢</a>
+            <a href="/api/redirect/schedule">⚙️ 作息與課表設定</a>
+            <a href="/admin/logout" style="margin-left: auto; color: #dc3545;">🚪 登出系統</a>
+        </div>
+
+        <div class="header-box">
+            <div>
+                <h2>今日即時出缺席監控</h2>
+                <p id="currentDateText">今日日期：載入中...</p>
+            </div>
+            <button onclick="refreshDashboard()" style="background:#28a745; color:white; border:none; padding:10px 20px; border-radius:4px; font-weight:bold; cursor:pointer;">🔄 手動重新整理</button>
+        </div>
+
+        <div class="qrcode-box">
+            <h3>📢 今日動態點名 QR Code</h3>
+            <div id="qrcode" style="display: flex; justify-content: center; margin: 15px 0;"></div>
+            <p style="color: #6c757d; font-size: 14px;">學生掃描上方條碼即可進入簽到網頁（包含動態安全憑證防代簽）</p>
+        </div>
+
+        <h3>📋 今日簽到人員列表</h3>
+        <table>
+            <thead>
+                <tr>
+                    <th>座號</th>
+                    <th>簽到時間</th>
+                    <th>狀態</th>
+                    <th>防代簽設備碼</th>
+                    <th>管理操作</th>
+                </tr>
+            </thead>
+            <tbody id="attendanceTable">
+                <tr><td colspan="5" style="text-align:center; color:#999;">正在從雲端 Firebase 載入即時資料...</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <script>
+        const FIREBASE_URL = "https://attendance-system-eea62-default-rtdb.firebaseio.com/";
+        const STUDENT_PUBLIC_URL = "https://attendance-system-eea62.web.app/";
+
+        function getTodayDateString() {
+            const now = new Date();
+            return now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+        }
+
+        async function initDashboard() {
+            await generateQRCode();
+            await refreshDashboard();
+        }
+
+        async function generateQRCode() {
+            try {
+                const response = await fetch('/api/get_token');
+                const data = await response.json();
+                if (data.token) {
+                    document.getElementById("qrcode").innerHTML = "";
+                    const fullUrl = `${STUDENT_PUBLIC_URL}?token=${data.token}`;
+                    new QRCode(document.getElementById("qrcode"), {
+                        text: fullUrl,
+                        width: 180,
+                        height: 180
+                    });
+                }
+            } catch (err) {
+                console.error("無法產生 QR Code", err);
+            }
+        }
+
+        async function refreshDashboard() {
+            const tbody = document.getElementById('attendanceTable');
+            const currentDate = getTodayDateString();
+            document.getElementById('currentDateText').innerText = `今日日期：${currentDate}`;
+
+            try {
+                const response = await fetch(`${FIREBASE_URL}attendance/${currentDate}.json`);
+                const records = await response.json();
+
+                if (!records || Object.keys(records).length === 0) {
+                    tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:#999;">今日尚無學生簽到數據</td></tr>`;
+                    return;
+                }
+
+                const sortedStudentIds = Object.keys(records).sort((a, b) => Number(a) - Number(b));
+
+                let html = '';
+                sortedStudentIds.forEach(studentId => {
+                    const info = records[studentId];
+                    const isAlert = info.alert ? 'alert-row' : '';
+                    const statusClass = info.status && info.status.includes('正常') ? 'status-normal' : 'status-late';
+                    
+                    html += `
+                        <tr class="${isAlert}">
+                            <td><strong>${Number(studentId)} 號</strong></td>
+                            <td>${info.time || '未知'}</td>
+                            <td class="${statusClass}">${info.status || '正常'}</td>
+                            <td style="font-family:monospace; font-size:12px; color:#666;">${info.device || '無'}</td>
+                            <td><button class="btn-danger" onclick="deleteRecord('${studentId}')">刪除</button></td>
+                        </tr>
+                    `;
+                });
+                tbody.innerHTML = html;
+            } catch (err) {
+                tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:red;">連線 Firebase 失敗</td></tr>`;
+            }
+        }
+
+        async function deleteRecord(studentId) {
+            const currentDate = getTodayDateString();
+            if (!confirm(`確定要刪除座號 ${studentId} 的今日簽到紀錄嗎？`)) return;
+            try {
+                const response = await fetch('/api/admin/delete', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ date: currentDate, student_id: studentId })
+                });
+                if (response.ok) refreshDashboard();
+            } catch (err) {
+                alert('刪除失敗');
+            }
+        }
+
+        window.onload = initDashboard;
+        setInterval(refreshDashboard, 10000);
+    </script>
+</body>
+</html>

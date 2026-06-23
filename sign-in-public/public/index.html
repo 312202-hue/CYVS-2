@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>學生智慧簽到與查詢端</title>
+    <style>
+        body { font-family: sans-serif; background: #f4f4f9; padding: 20px; text-align: center; margin: 0; }
+        .box { background: white; padding: 30px; border-radius: 12px; max-width: 360px; margin: 20px auto; box-shadow: 0 4px 10px rgba(0,0,0,0.05); box-sizing: border-box; }
+        input, button { width: 100%; padding: 12px; margin: 10px 0; border-radius: 6px; border: 1px solid #ccc; font-size: 16px; box-sizing: border-box; }
+        button { background: #007bff; color: white; border: none; font-weight: bold; cursor: pointer; }
+        #result { margin-top: 15px; font-weight: bold; }
+        .nav-tabs { display: flex; justify-content: center; max-width: 360px; margin: 0 auto; border-bottom: 2px solid #ddd; }
+        .tab { flex: 1; padding: 10px; cursor: pointer; background: #eee; border: none; font-weight: bold; font-size: 14px; }
+        .tab.active { background: white; border-bottom: 2px solid #007bff; color: #007bff; }
+        .page { display: none; }
+        .page.active { display: block; }
+        .history-item { text-align: left; padding: 10px; border-bottom: 1px solid #eee; font-size: 14px; }
+    </style>
+</head>
+<body>
+    <div class="nav-tabs" style="margin-top: 15px;">
+        <button id="tabSign" class="tab active" onclick="switchPage('signPage')">🙋 掃碼簽到</button>
+        <button id="tabHistory" class="tab" onclick="switchPage('historyPage')">📜 我的紀錄</button>
+    </div>
+
+    <div id="signPage" class="page active">
+        <div class="box">
+            <h3>學生遠端簽到</h3>
+            <input type="text" id="studentId" placeholder="請輸入您的座號">
+            <button onclick="submitAttendance()">確認簽到</button>
+            <div id="result"></div>
+        </div>
+    </div>
+
+    <div id="historyPage" class="page">
+        <div class="box">
+            <h3>此裝置簽到歷史</h3>
+            <div id="historyList" style="max-height: 300px; overflow-y: auto;">載入中...</div>
+        </div>
+    </div>
+
+    <script>
+        const urlParams = new URLSearchParams(window.location.search);
+        const token = urlParams.get('token');
+        
+        // ======================= 配置雲端 Firebase 網址 =======================
+        const FIREBASE_URL = "https://attendance-system-eea62-default-rtdb.firebaseio.com/";
+        // ======================================================================
+
+        const DEFAULT_SCHEDULE = [
+            {"name": "第一節", "start": "08:00:00", "late": "08:10:00", "end": "08:50:00"},
+            {"name": "第二節", "start": "09:00:00", "late": "09:10:00", "end": "09:50:00"},
+            {"name": "第三節", "start": "10:00:00", "late": "10:10:00", "end": "10:50:00"},
+            {"name": "第四節", "start": "11:00:00", "late": "11:10:00", "end": "11:50:00"},
+            {"name": "第五節", "start": "12:40:00", "late": "12:50:00", "end": "13:30:00"},
+            {"name": "第六節", "start": "13:40:00", "late": "13:50:00", "end": "14:30:00"},
+            {"name": "第七節", "start": "14:45:00", "late": "14:55:00", "end": "15:35:00"},
+            {"name": "第八節", "start": "15:45:00", "late": "15:55:00", "end": "16:35:00"},
+            {"name": "第九節", "start": "16:40:00", "late": "16:50:00", "end": "17:30:00"}
+        ];
+
+        window.onload = function() {
+            const savedId = localStorage.getItem('saved_student_id');
+            if (savedId) document.getElementById('studentId').value = savedId;
+        };
+
+        function switchPage(pageId) {
+            document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+            document.getElementById(pageId).classList.add('active');
+            if (pageId === 'signPage') document.getElementById('tabSign').classList.add('active');
+            if (pageId === 'historyPage') { document.getElementById('tabHistory').classList.add('active'); loadDeviceHistory(); }
+        }
+
+        function getCanvasFingerprint() {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            ctx.textBaseline = "top"; ctx.font = "14px 'Arial'"; ctx.fillStyle = "#f60";
+            ctx.fillRect(125,1,62,20); ctx.fillStyle = "#069";
+            ctx.fillText("AntiCheat", 2, 15);
+            return Math.abs(canvas.toDataURL().split("").reduce((a,b)=>{a=((a<<5)-a)+b.charCodeAt(0);return a&a},0)).toString(16);
+        }
+
+        function getDeviceUUID() {
+            let uuid = localStorage.getItem('device_uuid');
+            if (!uuid) {
+                uuid = getCanvasFingerprint() + '-' + Math.random().toString(36).substring(2, 11);
+                localStorage.setItem('device_uuid', uuid);
+            }
+            return uuid;
+        }
+
+        async function submitAttendance() {
+            const studentId = document.getElementById('studentId').value.trim();
+            const resultDiv = document.getElementById('result');
+            if(!studentId) return alert('請輸入座號');
+
+            const now = new Date();
+            const currentDate = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+            const currentTimeStr = now.toTimeString().split(' ')[0];
+            const uuid = getDeviceUUID();
+
+            localStorage.setItem('saved_student_id', studentId);
+
+            if (!navigator.onLine) {
+                resultDiv.innerText = '錯誤：當前無網路連線，請檢查網路後再試。';
+                resultDiv.style.color = 'red';
+                return;
+            }
+
+            try {
+                if(!token) { resultDiv.innerText = '錯誤：驗證碼缺失，請重新掃描！'; resultDiv.style.color = 'red'; return; }
+
+                resultDiv.innerText = "正在驗證雲端安全憑證...";
+                resultDiv.style.color = "blue";
+
+                // 1. 直連 Firebase 驗證 Token 是否有效
+                const tokenRes = await fetch(`${FIREBASE_URL}current_token.json`);
+                const tokenData = await tokenRes.json();
+                if (!tokenData || tokenData.token !== token) {
+                    resultDiv.innerText = '錯誤：QR Code 已失效，請請老師重新整理！';
+                    resultDiv.style.color = 'red';
+                    return;
+                }
+
+                // 2. 防代簽設備硬體鎖檢查
+                const deviceRes = await fetch(`${FIREBASE_URL}devices/${currentDate}/${uuid}.json`);
+                const existingStudent = await deviceRes.json();
+
+                let isAlert = false;
+                let alertMsg = "";
+                if (existingStudent && String(existingStudent) !== String(studentId)) {
+                    isAlert = true;
+                    alertMsg = `安全警報：企圖使用與座號 ${existingStudent} 相同的硬體裝置重複簽到`;
+                } else if (!existingStudent) {
+                    await fetch(`${FIREBASE_URL}devices/${currentDate}/${uuid}.json`, {
+                        method: 'PUT',
+                        body: JSON.stringify(studentId)
+                    });
+                }
+
+                // 3. 讀取作息表判定遲到狀態
+                let schedule = DEFAULT_SCHEDULE;
+                try {
+                    const schedRes = await fetch(`${FIREBASE_URL}schedule.json`);
+                    const schedData = await schedRes.json();
+                    if (schedData && schedData.periods) schedule = schedData.periods;
+                } catch(e) {}
+
+                let status = "正常";
+                for (let p of schedule) {
+                    if (p.start <= currentTimeStr && currentTimeStr <= p.end) {
+                        if (currentTimeStr > p.late) status = "遲到";
+                        break;
+                    }
+                }
+
+                // 4. 寫入點名紀錄至 Firebase
+                const record = {
+                    time: currentTimeStr,
+                    status: status,
+                    device: uuid,
+                    alert: isAlert,
+                    msg: alertMsg,
+                    ip: "遠端網路環境"
+                };
+
+                await fetch(`${FIREBASE_URL}attendance/${currentDate}/${studentId}.json`, {
+                    method: 'PUT',
+                    body: JSON.stringify(record)
+                });
+
+                saveToLocalHistory(currentDate, currentTimeStr, status);
+
+                if(isAlert) { 
+                    resultDiv.innerText = '異常代簽！已觸發警報。'; 
+                    resultDiv.style.color = 'orange'; 
+                } else { 
+                    resultDiv.innerText = `簽到成功！狀態：${status}`; 
+                    resultDiv.style.color = 'green'; 
+                }
+            } catch (err) {
+                resultDiv.innerText = '連線失敗，請檢查網路或與管理員確認資料庫狀態。';
+                resultDiv.style.color = 'red';
+            }
+        }
+
+        function saveToLocalHistory(date, time, status) {
+            let history = JSON.parse(localStorage.getItem('device_history') || '[]');
+            if (!history.some(h => h.date === date && h.time === time)) {
+                history.push({ date, time, status });
+                localStorage.setItem('device_history', JSON.stringify(history));
+            }
+        }
+
+        function loadDeviceHistory() {
+            const container = document.getElementById('historyList');
+            let localHistory = JSON.parse(localStorage.getItem('device_history') || '[]');
+            if (localHistory.length === 0) { container.innerHTML = '<p style="color:#999;">目前無任何簽到紀錄</p>'; return; }
+            localHistory.sort((a,b) => (b.date + b.time).localeCompare(a.date + a.time));
+            let html = '';
+            localHistory.forEach(h => {
+                html += `<div class="history-item">📅 <strong>${h.date}</strong> <span style="color:#999;font-size:12px;">${h.time}</span><br>狀態：<span style="color:${h.status.includes('正常') ? 'green' : 'orange'}">${h.status}</span></div>`;
+            });
+            container.innerHTML = html;
+        }
+    </script>
+</body>
+</html>

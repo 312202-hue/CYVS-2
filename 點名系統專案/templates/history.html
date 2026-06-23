@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>教師管理後台 - 歷史紀錄查詢</title>
+    <style>
+        body { font-family: sans-serif; background: #f8f9fa; margin: 0; padding: 20px; }
+        .container { max-width: 1000px; margin: 0 auto; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+        .nav { display: flex; gap: 10px; margin-bottom: 20px; border-bottom: 2px solid #dee2e6; padding-bottom: 10px; }
+        .nav a { text-decoration: none; color: #495057; padding: 8px 16px; border-radius: 4px; font-weight: bold; }
+        .nav a.active { background: #007bff; color: white; }
+        table { width: 100%; border-collapse: collapse; margin-top: 15px; }
+        th, td { border: 1px solid #dee2e6; padding: 12px; text-align: left; }
+        th { background: #f1f3f5; }
+        .btn-query { background: #007bff; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; font-weight: bold; }
+        .btn-export { background: #28a745; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; font-weight: bold; margin-left: 10px; display: none; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="nav">
+            <a href="/admin">📊 今日即時監控</a>
+            <a href="/api/redirect/history" class="active">📜 歷史紀錄查詢</a>
+            <a href="/api/redirect/schedule">⚙️ 作息與課表設定</a>
+            <a href="/admin/logout" style="margin-left: auto; color: #dc3545;">🚪 登出系統</a>
+        </div>
+
+        <h2>📜 歷史出缺席紀錄查詢</h2>
+        <div style="margin: 20px 0; display: flex; align-items: center;">
+            <label>選擇查詢日期：</label>
+            <input type="date" id="searchDate" style="padding:8px; border-radius:4px; border:1px solid #ccc; margin-right: 10px;">
+            <button onclick="queryHistory()" class="btn-query">查詢數據</button>
+            <button id="exportBtn" onclick="exportToExcel()" class="btn-export">📥 導出至 Excel 試算表</button>
+        </div>
+
+        <table>
+            <thead>
+                <tr>
+                    <th>座號</th>
+                    <th>簽到時間</th>
+                    <th>判定狀態</th>
+                    <th>設備安全碼</th>
+                </tr>
+            </thead>
+            <tbody id="historyTable">
+                <tr><td colspan="4" style="text-align:center; color:#999;">請選擇日期並點擊查詢</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <script>
+        const FIREBASE_URL = "https://attendance-system-eea62-default-rtdb.firebaseio.com/";
+
+        async function queryHistory() {
+            const date = document.getElementById('searchDate').value;
+            const exportBtn = document.getElementById('exportBtn');
+            if(!date) return alert('請選擇日期');
+            
+            const tbody = document.getElementById('historyTable');
+            tbody.innerHTML = `<tr><td colspan="4" style="text-align:center;">正在載入雲端歷史數據...</td></tr>`;
+            exportBtn.style.display = 'none';
+
+            try {
+                const response = await fetch(`${FIREBASE_URL}attendance/${date}.json`);
+                const records = await response.json();
+                
+                if(!records || Object.keys(records).length === 0) {
+                    tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; color:#999;">該日無任何簽到數據</td></tr>`;
+                    return;
+                }
+                
+                const sortedStudentIds = Object.keys(records).sort((a, b) => Number(a) - Number(b));
+                
+                let html = '';
+                sortedStudentIds.forEach(sid => {
+                    html += `<tr><td><strong>${Number(sid)} 號</strong></td><td>${records[sid].time}</td><td>${records[sid].status}</td><td>${records[sid].device}</td></tr>`;
+                });
+                tbody.innerHTML = html;
+                exportBtn.style.display = 'inline-block';
+            } catch(e) {
+                tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; color:red;">讀取失敗</td></tr>`;
+            }
+        }
+
+        function exportToExcel() {
+            const date = document.getElementById('searchDate').value;
+            if(!date) return alert('請選擇日期');
+            window.location.href = `/api/admin/export_csv?date=${date}`;
+        }
+    </script>
+</body>
+</html>

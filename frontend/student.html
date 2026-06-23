@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>學生安全簽到端</title>
+    <style>
+        body { font-family: sans-serif; background: #f4f4f9; padding: 20px; text-align: center; }
+        .box { background: white; padding: 30px; border-radius: 12px; max-width: 340px; margin: 40px auto; box-shadow: 0 4px 10px rgba(0,0,0,0.05); }
+        input, button { width: 100%; padding: 12px; margin: 10px 0; border-radius: 6px; border: 1px solid #ccc; font-size: 16px; box-sizing: border-box; }
+        button { background: #007bff; color: white; border: none; font-weight: bold; cursor: pointer; }
+        #result { margin-top: 15px; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <div class="box">
+        <h3>學生遠端簽到</h3>
+        <input type="text" id="studentId" placeholder="請輸入您的座號">
+        <button onclick="submitAttendance()">確認簽到</button>
+        <div id="result"></div>
+    </div>
+
+    <script>
+        // 取得網址列上的 token 參數
+        const urlParams = new URLSearchParams(window.location.search);
+        const token = urlParams.get('token');
+        
+        // ！！！請將下方網址替換為你的 Firebase Realtime Database 網址！！！
+        const FIREBASE_BASE_URL = "https://attendance-system-eea62-default-rtdb.firebaseio.com/";
+
+        function getCanvasFingerprint() {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            ctx.textBaseline = "top"; ctx.font = "14px 'Arial'"; ctx.fillStyle = "#f60";
+            ctx.fillRect(125,1,62,20); ctx.fillStyle = "#069";
+            ctx.fillText("AntiCheat", 2, 15);
+            return Math.abs(canvas.toDataURL().split("").reduce((a,b)=>{a=((a<<5)-a)+b.charCodeAt(0);return a&a},0)).toString(16);
+        }
+
+        function getDeviceUUID() {
+            let uuid = localStorage.getItem('device_uuid');
+            if (!uuid) {
+                uuid = getCanvasFingerprint() + '-' + Math.random().toString(36).substring(2, 11);
+                localStorage.setItem('device_uuid', uuid);
+            }
+            return uuid;
+        }
+
+        async function submitAttendance() {
+            const studentId = document.getElementById('studentId').value.trim();
+            const resultDiv = document.getElementById('result');
+            if(!studentId) return alert('請輸入座號');
+            if(!token) {
+                resultDiv.innerText = '錯誤：Token 缺失，請重新掃描條碼！';
+                resultDiv.style.color = 'red';
+                return;
+            }
+
+            try {
+                // 1. 先向雲端確認 Token 是否相符
+                const tokenRes = await fetch(`${FIREBASE_BASE_URL}current_token.json`);
+                const tokenData = await tokenRes.json();
+                
+                if (!tokenData || tokenData.token !== token) {
+                    resultDiv.innerText = '錯誤：QR Code 已過期失效，請聯絡老師刷新！';
+                    resultDiv.style.color = 'red';
+                    return;
+                }
+
+                const now = new Date();
+                const currentDate = now.toISOString().split('T')[0];
+                const currentTimeStr = now.toTimeString().split(' ')[0];
+
+                // 2. 檢查是否有重複硬體指紋代簽
+                const deviceRes = await fetch(`${FIREBASE_BASE_URL}devices/${currentDate}/${getDeviceUUID()}.json`);
+                const existingStudent = await deviceRes.json();
+
+                let isAlert = false;
+                let alertMsg = "";
+                if (existingStudent && existingStudent !== studentId) {
+                    isAlert = true;
+                    alertMsg = `安全警報：企圖使用與座號 ${existingStudent} 相同的硬體裝置重複簽到`;
+                } else if (!existingStudent) {
+                    // 綁定硬體代碼
+                    await fetch(`${FIREBASE_BASE_URL}devices/${currentDate}/${getDeviceUUID()}.json`, {
+                        method: 'PUT',
+                        body: JSON.stringify(studentId)
+                    });
+                }
+
+                // 3. 判斷是否遲到 (預設 08:10)
+                const isLate = (now.getHours() > 8) || (now.getHours() === 8 && now.getMinutes() > 10);
+                const status = isLate ? "遲到" : "正常";
+
+                // 4. 送出點名紀錄至雲端 Firebase
+                const record = {
+                    time: currentTimeStr,
+                    status: status,
+                    device: getDeviceUUID(),
+                    alert: isAlert,
+                    msg: alertMsg
+                };
+
+                await fetch(`${FIREBASE_BASE_URL}attendance/${currentDate}/${studentId}.json`, {
+                    method: 'PUT',
+                    body: JSON.stringify(record)
+                });
+
+                if(isAlert) {
+                    resultDiv.innerText = '異常代簽！系統已觸發安全警報。';
+                    resultDiv.style.color = 'orange';
+                } else {
+                    resultDiv.innerText = `簽到成功！狀態：${status}`;
+                    resultDiv.style.color = 'green';
+                }
+
+            } catch (err) {
+                resultDiv.innerText = '連線雲端資料庫失敗，請檢查手機網路。';
+                resultDiv.style.color = 'red';
+            }
+        }
+    </script>
+</body>
+</html>
